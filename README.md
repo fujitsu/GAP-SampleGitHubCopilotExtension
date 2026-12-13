@@ -4,7 +4,7 @@
 
 ## 概要
 
-本拡張機能をインストールすることで、VS Code の設定画面から `Tenant Name` と `Client ID` を設定するだけで、Fujitsu-GAP のカスタムモデルを Copilot Chat で利用できるようになります。
+本拡張機能をインストールすることで、VS Code の設定で `Tenant Name` と `Client ID` を設定すると、Fujitsu-GAP のカスタムモデルを Copilot Chat で利用できるようになります。
 
 従来のように `settings.json` に複雑なエンドポイント設定や API キーを直接記述する必要はありません。認証は Azure AD B2C の対話認証（ブラウザ連携）を利用して安全に行われます。
 
@@ -66,13 +66,25 @@ graph TD
 1. **設定画面を開く**
 
 * `Ctrl + ,` (カンマ) を押して設定画面を開きます。
-* 検索窓に **「Fujitsu-GAP」** と入力します。
+* 検索窓に **「Fujitsu-GAP」** と入力し、各設定項目を編集します。
 
 2. **接続情報の入力**
 
-* **Tenant Name**: ご利用のテナント名を入力してください。
-* **Client ID**: 発行された Client ID を入力してください。
-* **Max Input Token**: 128K (131072) を入力してください。
+* **tenantName**: `ga` で始まる10文字のテナント識別子を入力してください。
+* **clientId**: 発行された Client ID を入力してください。形式は `yyyyyyyy-yyyy-yyyy-yyyy-yyyyyyyyyyyy`（`x` は16進数）です。
+* **contextSize**: 最大出力トークン数を含むコンテキストサイズです（既定値: 131072=128K）。
+* **maxOutputTokens**: 最大出力トークン数です（既定値: 4096）。コンテキストサイズより小さい正の整数を指定してください。API に `max_tokens` として送信します。
+* 設定変更後はウィンドウを再読み込みしてください。トークン数は概算のため、本拡張機能は入力と出力の合計上限を保証しません。
+* **enableStreaming**: 応答を逐次表示する場合に `true` にしてください（既定は `false`）。設定変更後、ウィンドウを再読み込みしてください。
+
+`settings.json` で設定する場合は、各設定キーに指定します。例：
+
+```json
+"fujitsuGap.tenantName": "<tenant-name>",
+"fujitsuGap.clientId": "<client-id>"
+```
+
+以前の `fujitsuGap` オブジェクトを使用している場合は、設定画面で編集する前に、各値を対応する個別の設定キーに移し、オブジェクトを削除してください。
 
 ## 利用方法
 
@@ -116,8 +128,6 @@ OpenID 構成の取得が HTTP 403 で拒否された場合は、Verbose Logging
 
 ON の間は `Fujitsu-GAP MSAL HTTP` の接頭辞で、OpenID 構成取得の HTTP ステータス、Content-Type、応答の型、必須項目の有無、形式を制限したエラーコードも記録します。HTTP 診断では URL、応答本文全体、Cookie、認証ヘッダー、トークンは記録しません。通信経路や再試行の動作は変更しません。
 
-`menloHeaders.dispositionPresent` と `menloHeaders.policyActionPresent` は、それぞれ `x-menlo-disposition` と `x-menlo-policy-action` の有無です。`menloBlocked` は HTTP 403 かつ既存の拒否条件に一致した場合のみ `true` です。ヘッダー値は記録せず、`false` でも Menlo を経由していないことや拒否元が Menlo ではないことを意味しません。
-
-設定画面の **Fujitsu-GAP: Verbose Logging**（`fujitsuGap.verboseLogging`）を ON にすると、MSAL の詳細診断ログを出力します。既定は OFF で、変更はウィンドウの再読み込みなしで反映されます。
+`fujitsuGap` の `verboseLogging` を `true` にすると、MSAL の詳細診断ログを出力します。既定は `false` で、変更はウィンドウの再読み込みなしで反映されます。
 
 **Developer: Toggle Developer Tools** の Console で `Fujitsu-GAP MSAL` を検索してください。個人情報を含むと MSAL が判定したログは出力しません。ただし、接続先などの環境情報が含まれるため、共有前に内容を確認し、診断後は OFF に戻してください。
