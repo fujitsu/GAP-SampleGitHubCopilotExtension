@@ -38,7 +38,10 @@ function harness(post, enabled = false) {
             exports, Buffer, AbortController, console,
             require: id => {
                 if (id === 'vscode') return vscode;
-                if (id === 'axios') return { __esModule: true, default: { post } };
+                if (id === 'axios') return {
+                    __esModule: true,
+                    default: { post, isAxiosError: error => error?.isAxiosError === true }
+                };
                 if (id === './chatStreaming') return load('chatStreaming');
                 if (id === './authManager') return {
                     AuthManager: class { async getIdToken() { return 'token'; } }
@@ -57,12 +60,14 @@ function harness(post, enabled = false) {
             return { dispose() { disposed = true; } };
         }
     };
+    const Provider = load('modelProvider').CustomModelProvider;
+    const createProvider = streaming => new Provider({}, 'tenant', 'client', 262144, streaming, 8192);
     return {
-        provider: new (load('modelProvider').CustomModelProvider)({}, 'tenant', 'client', 100),
+        provider: createProvider(enabled),
+        createProvider,
         token, vscode,
         cancel() { token.isCancellationRequested = true; callback(); },
         disposed: () => disposed,
-        setEnabled(value) { enabled = value; }
     };
 }
 
@@ -70,7 +75,7 @@ const event = value => `data: ${JSON.stringify(value)}\r\n\r\n`;
 const done = 'data: [DONE]\r\n\r\n';
 const delta = value => ({ choices: [{ index: 0, delta: value }] });
 
-test('default response remains non-streaming and the setting applies on the next request', async () => {
+test('default response remains non-streaming and a streaming provider streams responses', async () => {
     const requests = [];
     const h = harness(async (_url, body, config) => {
         requests.push({ body, config });
@@ -82,12 +87,14 @@ test('default response remains non-streaming and the setting applies on the next
     });
     const results = [];
     const progress = { report: part => results.push(part.value) };
-    assert.equal(await h.provider.provideLanguageModelChatResponse({}, [], {}, progress, h.token), undefined);
-    h.setEnabled(true);
-    await h.provider.provideLanguageModelChatResponse({}, [], {}, progress, h.token);
+    const completeResponse = await h.provider.provideLanguageModelChatResponse({}, [], {}, progress, h.token);
+    assert.equal(completeResponse.text, 'complete');
+    await h.createProvider(true).provideLanguageModelChatResponse({}, [], {}, progress, h.token);
     assert.deepEqual(results, ['complete', 'next']);
     assert.equal(requests[0].body.stream, false);
+    assert.equal(requests[0].body.max_tokens, 8192);
     assert.equal(requests[1].body.stream, true);
+    assert.equal(requests[1].body.max_tokens, 8192);
     assert.equal(requests[1].config.responseType, 'stream');
     assert.equal(h.disposed(), true);
 });
@@ -147,21 +154,24 @@ test('reports malformed or truncated streams and rejects non-event responses', a
     }
 });
 
-test('preserves the authentication retry before any stream output', async () => {
+test('destroys an error response body and surfaces the request failure before streaming', async () => {
     let calls = 0;
     const failed = new PassThrough();
     const h = harness(async () => {
-        if (++calls === 1) throw { response: { status: 401, data: failed } };
-        return {
-            headers: { 'content-type': 'text/event-stream' },
-            data: Readable.from([Buffer.from(event(delta({ content: 'ok' })) + done)])
-        };
+        calls++;
+        throw Object.assign(new Error('Unauthorized'), {
+            isAxiosError: true,
+            response: { status: 401, data: failed }
+        });
     }, true);
     const parts = [];
-    await h.provider.provideLanguageModelChatResponse({}, [], {}, { report: part => parts.push(part.value) }, h.token);
+    await assert.rejects(
+        h.provider.provideLanguageModelChatResponse({}, [], {}, { report: part => parts.push(part.value) }, h.token),
+        /Unauthorized/
+    );
     assert.equal(failed.destroyed, true);
-    assert.equal(calls, 2);
-    assert.deepEqual(parts, ['ok']);
+    assert.equal(calls, 1);
+    assert.deepEqual(parts, []);
 });
 
 test('cancellation aborts an in-progress request and disposes its listener', async () => {

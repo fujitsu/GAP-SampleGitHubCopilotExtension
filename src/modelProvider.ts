@@ -1,22 +1,26 @@
 import * as vscode from 'vscode';
 import axios from 'axios';
+import { Readable } from 'stream';
 import { AuthManager } from './authManager';
+import { reportChatCompletionStream } from './chatStreaming';
 
 export class CustomModelProvider implements vscode.LanguageModelChatProvider {
     static readonly name = 'Fujitsu Cloud Service Generative AI Platform Custom Model';
     static readonly id = 'Fujitsu-GAP';
-    static readonly version = '1.1.0';
+    static readonly version = '1.1.1';
     static readonly family = 'fujitsu-gap';
 
     readonly maxInputTokens: number;
+    readonly maxOutputTokens: number;
 
     private authManager: AuthManager;
     private tenantName: string;
     private enableStreaming: boolean;
 
-    constructor(context: vscode.ExtensionContext, tenantName: string, clientId: string, maxInputTokens: number, enableStreaming: boolean) {
+    constructor(context: vscode.ExtensionContext, tenantName: string, clientId: string, contextSize: number, enableStreaming: boolean, maxOutputTokens: number) {
         this.tenantName = tenantName;
-        this.maxInputTokens = maxInputTokens;
+        this.maxInputTokens = contextSize - maxOutputTokens;
+        this.maxOutputTokens = maxOutputTokens;
         this.enableStreaming = enableStreaming;
         this.authManager = new AuthManager(context, this.tenantName, clientId);
     }
@@ -29,7 +33,7 @@ export class CustomModelProvider implements vscode.LanguageModelChatProvider {
             version: CustomModelProvider.version,
             family: CustomModelProvider.family,
             maxInputTokens: this.maxInputTokens,
-            maxOutputTokens: 32000,
+            maxOutputTokens: this.maxOutputTokens,
             capabilities: {
                 toolCalling: true,
                 imageInput: true 
@@ -110,7 +114,8 @@ export class CustomModelProvider implements vscode.LanguageModelChatProvider {
         const requestBody: any = {
             model: modelName,
             messages: formattedMessages,
-            stream: this.enableStreaming
+            stream: this.enableStreaming,
+            max_tokens: this.maxOutputTokens
         };
 
         // Tool Use (tools) の定義をリクエストに追加
@@ -128,7 +133,7 @@ export class CustomModelProvider implements vscode.LanguageModelChatProvider {
             }
         }
 
-        const makeRequest = async (idToken: string) => {
+        const makeRequest = async (idToken: string, signal?: AbortSignal) => {
             return await axios.post(
                 api,
                 requestBody,
@@ -136,10 +141,47 @@ export class CustomModelProvider implements vscode.LanguageModelChatProvider {
                     headers: {
                         'Content-Type': 'application/json',
                         'Authorization': `Bearer ${idToken}`
-                    }
+                    },
+                    ...(this.enableStreaming ? { responseType: 'stream' as const, signal } : {})
                 }
             );
         };
+
+        if (this.enableStreaming) {
+            if (token.isCancellationRequested) {
+                throw new vscode.CancellationError();
+            }
+            const controller = new AbortController();
+            const cancellation = token.onCancellationRequested(() => controller.abort());
+            try {
+                const idToken = await this.authManager.getIdToken();
+                if (token.isCancellationRequested) {
+                    throw new vscode.CancellationError();
+                }
+                const response = await makeRequest(idToken, controller.signal);
+                const contentType = response.headers['content-type'];
+                if (!(response.data instanceof Readable)) {
+                    throw new Error('Expected an OpenAI-compatible event stream');
+                }
+                if (typeof contentType !== 'string'
+                    || contentType.split(';', 1)[0].trim().toLowerCase() !== 'text/event-stream') {
+                    response.data.destroy();
+                    throw new Error('Expected an OpenAI-compatible event stream');
+                }
+                await reportChatCompletionStream(response.data, progress);
+                return;
+            } catch (error) {
+                if (axios.isAxiosError(error) && error.response?.data instanceof Readable) {
+                    error.response.data.destroy();
+                }
+                if (token.isCancellationRequested) {
+                    throw new vscode.CancellationError();
+                }
+                throw error;
+            } finally {
+                cancellation.dispose();
+            }
+        }
 
         let responseText = '';
         let toolCalls: any[] = [];

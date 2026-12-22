@@ -2,7 +2,7 @@
   "name": "fujitsu-gap-copilot",
   "displayName": "Fujitsu-GAP Copilot Custom Model",
   "description": "Azure AD auth integration for GitHub Copilot Chat custom model",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "publisher": "fujitsu",
   "engines": {
     "vscode": "^1.145.3"
@@ -25,26 +25,41 @@
         "fujitsuGap.tenantName": {
           "type": "string",
           "default": "",
-          "description": "Tenant Name"
+          "order": 1,
+          "description": "Tenant Name (10-digit identifier starting with 'ga')"
         },
         "fujitsuGap.clientId": {
           "type": "string",
           "default": "",
-          "description": "Client ID"
+          "order": 2,
+          "description": "Client ID (e.g., yyyyyyyy-yyyy-yyyy-yyyy-yyyyyyyyyyyy)"
         },
-        "fujitsuGap.maxInputTokens": {
-          "type": "number",
-          "default": 262144,
-          "description": "Max Input Tokens (既定値: 256K)"
+        "fujitsuGap.contextSize": {
+          "type": "integer",
+          "default": 131072,
+          "minimum": 2,
+          "maximum": 1048576,
+          "order": 3,
+          "description": "Context size in tokens (128K = 131072), including the maximum output tokens. Reload the window after changing."
+        },
+        "fujitsuGap.maxOutputTokens": {
+          "type": "integer",
+          "default": 4096,
+          "minimum": 1,
+          "maximum": 1048576,
+          "order": 4,
+          "description": "Maximum output tokens sent as max_tokens. Must be less than the context size. Reload the window after changing."
         },
         "fujitsuGap.enableStreaming": {
           "type": "boolean",
           "default": false,
+          "order": 5,
           "description": "Enable streaming responses from the model."
         },
         "fujitsuGap.verboseLogging": {
           "type": "boolean",
           "default": false,
+          "order": 6,
           "description": "Enable MSAL verbose and OpenID metadata HTTP diagnostic logging in the Developer Tools console (no reload required). Response bodies and authentication headers are not logged by the HTTP diagnostics. PII logging is disabled. Turn off after troubleshooting."
         }
       }
